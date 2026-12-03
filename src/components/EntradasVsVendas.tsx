@@ -26,13 +26,15 @@ const normalizeSearch = (value: string) => value
   .toLowerCase()
   .trim();
 
-const dateParts = (value: Date) => {
-  const parts = new Intl.DateTimeFormat('en-US', {
+const reportDateFormatter = new Intl.DateTimeFormat('en-US', {
     timeZone: REPORT_TIME_ZONE,
     year: 'numeric',
     month: '2-digit',
     day: '2-digit',
-  }).formatToParts(value);
+});
+
+const dateParts = (value: Date) => {
+  const parts = reportDateFormatter.formatToParts(value);
   return {
     year: parts.find(part => part.type === 'year')?.value || '',
     month: parts.find(part => part.type === 'month')?.value || '',
@@ -53,25 +55,22 @@ const getTodayKey = () => {
   return `${parts.year}-${parts.month}-${parts.day}`;
 };
 
+const monthLabelFormatter = new Intl.DateTimeFormat('pt-BR', { month: 'long', year: 'numeric' });
+const dayLabelFormatter = new Intl.DateTimeFormat('pt-BR', {
+  weekday: 'long', day: '2-digit', month: '2-digit', year: 'numeric',
+});
+
 const formatMonthLabel = (monthKey: string) => {
   if (!/^\d{4}-\d{2}$/.test(monthKey)) return 'Todos os meses';
   const [year, month] = monthKey.split('-').map(Number);
-  const label = new Intl.DateTimeFormat('pt-BR', {
-    month: 'long',
-    year: 'numeric',
-  }).format(new Date(year, month - 1, 1, 12));
+  const label = monthLabelFormatter.format(new Date(year, month - 1, 1, 12));
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
 
 const formatDayLabel = (dateKey: string) => {
   const [year, month, day] = dateKey.split('-').map(Number);
   if (!year || !month || !day) return dateKey;
-  const label = new Intl.DateTimeFormat('pt-BR', {
-    weekday: 'long',
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-  }).format(new Date(year, month - 1, day, 12));
+  const label = dayLabelFormatter.format(new Date(year, month - 1, day, 12));
   return label.charAt(0).toUpperCase() + label.slice(1);
 };
 
@@ -89,8 +88,7 @@ const getUnitCost = (insumo: Insumo) => {
 
 const getQuantityCost = (insumo: Insumo, quantity: number) => getUnitCost(insumo) * quantity;
 
-const matchesDateFilter = (date: string, monthFilter: string, dayFilter: string) => {
-  const key = toDateKey(date);
+const matchesDateFilter = (key: string, monthFilter: string, dayFilter: string) => {
   if (!key) return false;
   return (!monthFilter || monthFilter === 'todos' || key.slice(0, 7) === monthFilter)
     && (!dayFilter || key === dayFilter);
@@ -150,15 +148,17 @@ export const EntradasVsVendas: React.FC = () => {
 
   const insumosById = useMemo(() => new Map(insumos.map(insumo => [insumo.id, insumo])), [insumos]);
   const fichasById = useMemo(() => new Map(fichas.map(ficha => [ficha.id, ficha])), [fichas]);
-  const availableMonths = useMemo(() => Array.from(new Set([
+  const movementDates = useMemo(() => movimentacoes.map(item => toDateKey(item.data)), [movimentacoes]);
+  const saleDates = useMemo(() => vendas.map(item => toDateKey(item.data)), [vendas]);
+  const calendarDays = useMemo(() => [...new Set([...movementDates, ...saleDates])]
+    .filter(Boolean).sort().reverse(), [movementDates, saleDates]);
+  const availableMonths = useMemo(() => [...new Set([
     getTodayKey().slice(0, 7),
-    ...movimentacoes.map(item => toDateKey(item.data).slice(0, 7)),
-    ...vendas.map(item => toDateKey(item.data).slice(0, 7)),
-  ].filter(month => /^\d{4}-\d{2}$/.test(month)))).sort((a, b) => b.localeCompare(a)), [movimentacoes, vendas]);
-  const availableDays = useMemo(() => Array.from(new Set([
-    ...movimentacoes.map(item => toDateKey(item.data)),
-    ...vendas.map(item => toDateKey(item.data)),
-  ].filter(day => /^\d{4}-\d{2}-\d{2}$/.test(day) && (monthFilter === 'todos' || day.startsWith(monthFilter))))).sort((a, b) => b.localeCompare(a)), [monthFilter, movimentacoes, vendas]);
+    ...calendarDays.map(day => day.slice(0, 7)),
+  ])].sort().reverse(), [calendarDays]);
+  const availableDays = useMemo(() => monthFilter === 'todos'
+    ? calendarDays
+    : calendarDays.filter(day => day.startsWith(monthFilter)), [calendarDays, monthFilter]);
 
   const handleMonthChange = (value: string) => {
     setMonthFilter(value);
@@ -173,8 +173,8 @@ export const EntradasVsVendas: React.FC = () => {
     let vendasSemFicha = 0;
     let ingredientesSemCadastro = 0;
 
-    movimentacoes.forEach(movimentacao => {
-      if (movimentacao.tipo !== 'entrada' || !matchesDateFilter(movimentacao.data, monthFilter, dayFilter)) return;
+    movimentacoes.forEach((movimentacao, index) => {
+      if (movimentacao.tipo !== 'entrada' || !matchesDateFilter(movementDates[index], monthFilter, dayFilter)) return;
       const insumo = insumosById.get(movimentacao.insumoId);
       if (!insumo) return;
       const row = addRow(rows, insumo);
@@ -185,8 +185,8 @@ export const EntradasVsVendas: React.FC = () => {
       entradasCount += 1;
     });
 
-    vendas.forEach(venda => {
-      if (!matchesDateFilter(venda.data, monthFilter, dayFilter)) return;
+    vendas.forEach((venda, index) => {
+      if (!matchesDateFilter(saleDates[index], monthFilter, dayFilter)) return;
       vendasCount += 1;
       receitaTotal += Number(venda.receitaTotal) || 0;
       const ficha = fichasById.get(venda.fichaId);
@@ -232,7 +232,7 @@ export const EntradasVsVendas: React.FC = () => {
       rowsWithConsumption,
       rowsWithEntry,
     };
-  }, [dayFilter, fichasById, insumosById, monthFilter, movimentacoes, vendas]);
+  }, [dayFilter, fichasById, insumosById, monthFilter, movimentacoes, movementDates, saleDates, vendas]);
 
   const filteredRows = useMemo(() => {
     const normalizedSearch = normalizeSearch(searchTerm);
