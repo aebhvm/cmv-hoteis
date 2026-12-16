@@ -174,9 +174,29 @@ export const EntradasVsVendas: React.FC = () => {
     let ingredientesSemCadastro = 0;
 
     movimentacoes.forEach((movimentacao, index) => {
-      if (movimentacao.tipo !== 'entrada' || !matchesDateFilter(movementDates[index], monthFilter, dayFilter)) return;
+      if (!matchesDateFilter(movementDates[index], monthFilter, dayFilter)) return;
       const insumo = insumosById.get(movimentacao.insumoId);
       if (!insumo) return;
+      const quantidadeRegistrada = Number(movimentacao.quantidade);
+      if (movimentacao.tipo !== 'entrada') {
+        const setor = movimentacao.setor ?? insumo.setor ?? insumo.categoria;
+        if (setor !== 'Café da manhã' || !Number.isFinite(quantidadeRegistrada)) return;
+        const saidaManual = movimentacao.tipo === 'saida'
+          && !/\[venda:|^consumo (?:venda|recalculado):/i.test(movimentacao.observacao ?? '')
+          && !/^(?:ven|reprocess)-/.test(movimentacao.id);
+        const ajusteDeSaida = movimentacao.tipo === 'ajuste' && quantidadeRegistrada < 0;
+        if (!saidaManual && !ajusteDeSaida) return;
+
+        const quantidade = Math.abs(quantidadeRegistrada);
+        if (!quantidade) return;
+        const row = addRow(rows, insumo);
+        row.consumoQuantidade += quantidade;
+        const custo = movimentacao.custoTotal;
+        row.consumoValor += Number.isFinite(custo)
+          ? Math.abs(custo)
+          : getQuantityCost(insumo, quantidade);
+        return;
+      }
       const row = addRow(rows, insumo);
       const quantidade = Math.max(0, Number(movimentacao.quantidade) || 0);
       const valor = Number(movimentacao.custoTotal) || quantidade * (Number(movimentacao.custoUnitario) || getUnitCost(insumo));
@@ -257,7 +277,7 @@ export const EntradasVsVendas: React.FC = () => {
             <h2 className="text-xl font-bold text-slate-800">Entradas x Vendas</h2>
           </div>
           <p className="mt-1 max-w-3xl text-xs leading-relaxed text-slate-500">
-            Cruza as entradas de mercadorias com o consumo teórico das vendas pelas fichas técnicas. Este painel é somente leitura e não altera estoque.
+            Cruza as entradas de mercadorias com o consumo das fichas técnicas e as saídas do Café da manhã.
           </p>
         </div>
         <span className="inline-flex items-center gap-1.5 self-start rounded-full border border-slate-200 bg-white px-3 py-1.5 text-[10px] font-bold uppercase tracking-wider text-slate-500">
@@ -280,7 +300,7 @@ export const EntradasVsVendas: React.FC = () => {
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400"><span>Saldo financeiro</span>{saldoValor >= 0 ? <TrendingUp className="h-4 w-4 text-emerald-600" /> : <TrendingDown className="h-4 w-4 text-rose-600" />}</div>
           <strong className={`mt-2 block font-mono text-xl ${saldoValor >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>R$ {formatMoney(saldoValor)}</strong>
-          <span className="mt-1 block text-[11px] text-slate-500">Entradas menos consumo teórico</span>
+          <span className="mt-1 block text-[11px] text-slate-500">Entradas menos consumo apurado</span>
         </div>
         <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm">
           <div className="flex items-center justify-between text-[10px] font-bold uppercase tracking-wider text-slate-400"><span>Vendas analisadas</span><BarChart3 className="h-4 w-4 text-brand-gold" /></div>
@@ -357,7 +377,7 @@ export const EntradasVsVendas: React.FC = () => {
           </table>
         </div>
         <div className="border-t border-slate-100 px-4 py-3 text-[11px] leading-relaxed text-slate-500">
-          <strong className="text-slate-700">Como interpretar:</strong> “Consumo vendido” é calculado pelas quantidades das fichas técnicas. O valor do consumo usa o custo atual do insumo; entradas usam o custo registrado em cada movimentação. Saídas manuais, desperdícios e ajustes não entram como venda.
+          <strong className="text-slate-700">Como interpretar:</strong> “Consumo vendido” soma o consumo das fichas técnicas com saídas manuais e ajustes negativos do Café da manhã. As fichas usam o custo atual e as movimentações usam o custo registrado.
         </div>
       </section>
     </div>
